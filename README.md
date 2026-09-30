@@ -55,6 +55,22 @@ droidx list        # or: droidx ls
 droidx status
 ```
 
+### Tune auto-selection
+
+Scoring settings are persisted in `~/.config/droidx/profiles.json`:
+
+```bash
+droidx config                         # show current settings
+droidx config time-sensitivity 2      # make near-expiry quota more urgent
+droidx config weekly-weight 0.8       # weekly/monthly balance
+droidx config min-5h 20               # minimum usable 5h quota
+```
+
+`time-sensitivity` controls the exponential amplification of the
+time-to-reset curve. It defaults to `1` for linear weighting. Higher values
+add progressively more weight as the weekly or monthly reset time approaches,
+instead of simply multiplying all time points equally.
+
 ### Remove a profile
 
 ```bash

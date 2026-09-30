@@ -29,14 +29,23 @@ let MIN_5H_REMAINING_PCT = 15;
 let WEEKLY_WASTE_WEIGHT = 0.8;
 let MONTHLY_WASTE_WEIGHT = 0.2;
 
+/**
+ * Exponent for the time-to-reset urgency curve.
+ * A value of 1 is linear. Values above 1 exponentially amplify the urgency
+ * as the reset time approaches.
+ */
+let TIME_SENSITIVITY = 1;
+
 type Settings = {
   weeklyWeight: number;   // monthly = 1 - weeklyWeight
   min5hPct: number;
+  timeSensitivity: number;
 };
 
 const DEFAULT_SETTINGS: Settings = {
   weeklyWeight: WEEKLY_WASTE_WEIGHT,
   min5hPct: MIN_5H_REMAINING_PCT,
+  timeSensitivity: TIME_SENSITIVITY,
 };
 
 type Config = {
@@ -118,6 +127,9 @@ function applySettings(config: Config): void {
   }
   if (typeof s.min5hPct === "number") {
     MIN_5H_REMAINING_PCT = s.min5hPct;
+  }
+  if (typeof s.timeSensitivity === "number") {
+    TIME_SENSITIVITY = s.timeSensitivity;
   }
 }
 
@@ -451,7 +463,12 @@ function windowSizeMs(windowName: string): number {
  *   before the window resets) and combine them with configurable weights
  *   ({@link WEEKLY_WASTE_WEIGHT}, {@link MONTHLY_WASTE_WEIGHT}).
  *
- *   wasteRisk(w) = (remaining / limit) × (1 − timeLeftRatio)
+ *   wasteRisk(w) = (remaining / limit) × elapsedRatio ×
+ *                  exp((S − 1) × elapsedRatio)
+ *
+ *   where S is {@link TIME_SENSITIVITY}. S=1 is linear; higher values make
+ *   the curve increasingly steeper near reset and add the most relative weight
+ *   to expiring quota.
  *
  *   urgency = W_weekly × weeklyWasteRisk + W_monthly × monthlyWasteRisk
  *
@@ -494,7 +511,11 @@ function scoreProfile(limits: ProfileLimits): number {
       0,
       Math.min(1, (resetMs - now) / totalWindowMs),
     );                                                          // 0–1
-    const wasteRisk = usageRatio * (1 - timeLeftRatio);
+    const timeElapsedRatio = 1 - timeLeftRatio;
+    const timeUrgency =
+      timeElapsedRatio *
+      Math.exp((TIME_SENSITIVITY - 1) * timeElapsedRatio);
+    const wasteRisk = usageRatio * timeUrgency;
 
     if (key === "weekly" || key === "7d") {
       weeklyRisk = wasteRisk;
@@ -733,6 +754,11 @@ const SETTING_KEYS: Record<string, { field: keyof Settings; desc: string; valida
     desc: "5h remaining % below which a profile is unusable",
     validate: (v) => (v < 0 || v > 100) ? "Must be between 0 and 100." : null,
   },
+  "time-sensitivity": {
+    field: "timeSensitivity",
+    desc: "Exponential amplification of weekly/monthly urgency near reset",
+    validate: (v) => (v <= 0 || !Number.isFinite(v)) ? "Must be greater than 0." : null,
+  },
 };
 
 const configCmd = program
@@ -742,11 +768,13 @@ const configCmd = program
 Available keys:
   weekly-weight   Weight for weekly waste risk; monthly = 1 − this (default: ${DEFAULT_SETTINGS.weeklyWeight})
   min-5h          5h remaining % below which a profile is unusable (default: ${DEFAULT_SETTINGS.min5hPct})
+  time-sensitivity  Exponential urgency near weekly/monthly reset (1 = linear; default: ${DEFAULT_SETTINGS.timeSensitivity})
 
 Examples:
   droidx config                    Show current settings
   droidx config weekly-weight 0.8  Set weekly weight (monthly becomes 0.2)
   droidx config min-5h 20         Set 5h threshold to 20%
+  droidx config time-sensitivity 2  Make near-expiry quota more urgent
   droidx config reset              Reset all settings to defaults`)
   .action(async (key?: string, value?: string) => {
     const config = await loadConfig();
@@ -759,6 +787,7 @@ Examples:
       console.log();
       console.log(`  weekly-weight  ${ww}  (monthly-weight = ${(1 - ww).toFixed(2)})`);
       console.log(`  min-5h         ${MIN_5H_REMAINING_PCT}`);
+      console.log(`  time-sensitivity  ${TIME_SENSITIVITY}`);
       console.log();
       return;
     }
@@ -779,7 +808,11 @@ Examples:
 
     if (value === undefined) {
       // Show single key.
-      const resolved = { weeklyWeight: WEEKLY_WASTE_WEIGHT, min5hPct: MIN_5H_REMAINING_PCT };
+      const resolved = {
+        weeklyWeight: WEEKLY_WASTE_WEIGHT,
+        min5hPct: MIN_5H_REMAINING_PCT,
+        timeSensitivity: TIME_SENSITIVITY,
+      };
       console.log(`${key} = ${resolved[meta.field]}`);
       return;
     }
