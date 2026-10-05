@@ -3,17 +3,22 @@
 [![npm version](https://img.shields.io/npm/v/droidx.svg)](https://www.npmjs.com/package/droidx)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A small macOS CLI for switching between **Factory Droid** API-key profiles.
+Got several **Factory Droid** API keys? `droidx` picks the one whose quota is closest to being wasted and launches `droid` with it.
 
-`droidx` stores profile names in `~/.config/droidx/profiles.json` and keeps the actual API keys in the **macOS Keychain** via [`keytar`](https://github.com/nicedoc/keytar). Keys never touch disk or environment variables outside the child `droid` process.
+`droidx` stores profile names in `~/.config/droidx/profiles.json` and keeps the actual API keys in your **system keychain** via [`keytar`](https://github.com/atom/node-keytar) (macOS Keychain, or libsecret on Linux). Keys never touch disk or environment variables outside the child `droid` process.
 
-## Install
+## Quick start
 
 ```bash
 npm install -g droidx
+droidx add personal   # paste a Factory API key (input is hidden)
+droidx add work
+droidx                # launches droid with the best profile
 ```
 
-> **Requirements:** macOS · Node.js ≥ 20 · Factory Droid CLI (`droid`) installed
+> **Requirements:** macOS or Linux · Node.js ≥ 20 · [Factory Droid CLI](https://docs.factory.ai) (`droid`) on your `PATH`
+>
+> **Linux:** needs libsecret and a running keyring (e.g. GNOME Keyring). On Debian/Ubuntu: `sudo apt install libsecret-1-0`.
 
 ## Usage
 
@@ -79,7 +84,7 @@ droidx remove work  # or: droidx rm work
 
 ## Security
 
-- API keys are stored in **macOS Keychain**, not on disk.
+- API keys are stored in the **system keychain**, not on disk.
 - Keys are injected only into the child `droid` process via the `FACTORY_API_KEY` environment variable.
 - Only the `droid` command is allowed — arbitrary commands cannot be launched.
 - Never pass API keys as command-line arguments.
@@ -93,6 +98,8 @@ npm install
 npm run build
 npm link          # makes `droidx` available globally
 ```
+
+Issues and pull requests are welcome. Please run `npm run check` before opening a PR.
 
 ## Publishing
 

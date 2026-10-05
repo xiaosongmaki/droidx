@@ -19,12 +19,16 @@
     "api-key",
     "profile",
     "keychain",
-    "macos",
+    "quota",
     "cli"
   ],
   "engines": {
     "node": ">=20"
   },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "files": [
     "dist",
     "LICENSE",

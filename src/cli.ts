@@ -7,6 +7,9 @@ import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
+
+const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 
 const SERVICE_NAME = "droidx";
 const CONFIG_DIR = join(homedir(), ".config", "droidx");
@@ -213,7 +216,7 @@ async function addProfile(name: string): Promise<void> {
     await saveConfig(config);
   }
 
-  console.log(`Saved profile "${name}" in macOS Keychain.`);
+  console.log(`Saved profile "${name}" in the system keychain.`);
 }
 
 async function listProfiles(): Promise<void> {
@@ -550,7 +553,7 @@ async function getAllProfileLimits(): Promise<ProfileLimits[]> {
   const tasks = config.profiles.map(async (name) => {
     const apiKey = await keytar.getPassword(SERVICE_NAME, name);
     if (apiKey === null) {
-      return { name, apiKey: "", windows: [], error: "no API key in Keychain" } as ProfileLimits;
+      return { name, apiKey: "", windows: [], error: "no API key in keychain" } as ProfileLimits;
     }
     return fetchLimits(name, apiKey);
   });
@@ -686,7 +689,7 @@ program
     "When invoked without a subcommand, droidx automatically picks the\n" +
     "profile with the most remaining quota and launches droid.",
   )
-  .version("0.1.0")
+  .version(version)
   .argument("[commandArgs...]", "Arguments forwarded to droid (default mode)")
   .option("--dry-run", "Show which profile would be selected without launching droid")
   .allowExcessArguments()
@@ -700,7 +703,7 @@ program
 
 program
   .command("add <name>")
-  .description("Save a Factory API key in macOS Keychain")
+  .description("Save a Factory API key in the system keychain")
   .action(addProfile);
 
 program
