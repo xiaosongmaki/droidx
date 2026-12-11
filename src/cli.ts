@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS: Settings = {
 type Config = {
   profiles: string[];
   settings?: Partial<Settings>;
+  defaultProfile?: string;
 };
 
 /** A single rate-limit window returned by the billing API. */
@@ -106,6 +107,12 @@ async function loadConfig(): Promise<Config> {
     const config: Config = { profiles: parsed.profiles };
     if ("settings" in parsed && typeof parsed.settings === "object" && parsed.settings !== null) {
       config.settings = parsed.settings as Partial<Settings>;
+    }
+    if ("defaultProfile" in parsed) {
+      if (typeof parsed.defaultProfile !== "string" || !config.profiles.includes(parsed.defaultProfile)) {
+        throw new Error("invalid default profile");
+      }
+      config.defaultProfile = parsed.defaultProfile;
     }
     return config;
   } catch (error: unknown) {
@@ -235,6 +242,9 @@ async function listProfiles(): Promise<void> {
 async function removeProfile(name: string): Promise<void> {
   validateProfileName(name);
   const config = await loadConfig();
+  if (config.defaultProfile === name) {
+    fail("Clear the default with droidx use --clear before removing this profile.");
+  }
   const deleted = await keytar.deletePassword(SERVICE_NAME, name);
 
   if (!config.profiles.includes(name) && !deleted) {
@@ -256,8 +266,37 @@ async function runDroid(name: string, commandArgs: string[]): Promise<void> {
   spawnDroid(apiKey, commandArgs);
 }
 
+async function useProfile(name: string | undefined, options: { clear?: boolean }): Promise<void> {
+  const config = await loadConfig();
+  if (name && options.clear) fail("Choose a profile or --clear, not both.");
+  if (options.clear) {
+    delete config.defaultProfile;
+  } else if (name) {
+    validateProfileName(name);
+    if (!config.profiles.includes(name) || await keytar.getPassword(SERVICE_NAME, name) === null) {
+      fail(`Profile "${name}" does not exist or has no saved API key.`);
+    }
+    config.defaultProfile = name;
+  } else {
+    console.log(config.defaultProfile ?? "No default profile selected.");
+    return;
+  }
+  await saveConfig(config);
+  console.log(options.clear ? "Default cleared; droid will use its original authentication." : `Default profile: ${name}`);
+  console.log('Shell setup (once per terminal): eval "$(droidx shell-init)"');
+}
+
+async function runDefault(commandArgs: string[]): Promise<void> {
+  const config = await loadConfig();
+  if (config.defaultProfile) {
+    await runDroid(config.defaultProfile, commandArgs);
+  } else {
+    spawnDroid(undefined, commandArgs);
+  }
+}
+
 /** Spawn the droid CLI with the given API key injected. */
-function spawnDroid(apiKey: string, commandArgs: string[]): void {
+function spawnDroid(apiKey: string | undefined, commandArgs: string[]): void {
   const [command = "droid", ...args] =
     commandArgs.length > 0 ? commandArgs : ["droid"];
 
@@ -266,7 +305,7 @@ function spawnDroid(apiKey: string, commandArgs: string[]): void {
   }
 
   const child = spawn(command, args, {
-    env: { ...process.env, FACTORY_API_KEY: apiKey },
+    env: apiKey === undefined ? process.env : { ...process.env, FACTORY_API_KEY: apiKey },
     stdio: "inherit",
   });
 
@@ -725,6 +764,25 @@ program
   .action((name: string, commandArgs: string[] = []) =>
     runDroid(name, commandArgs),
   );
+
+program
+  .command("use [name]")
+  .description("Select the default profile for plain droid (requires shell-init)")
+  .option("--clear", "Restore original Droid authentication")
+  .action(useProfile);
+
+program
+  .command("shell-init")
+  .description("Print shell integration for bash/zsh; evaluate it in your shell")
+  .action(() => {
+    console.log('droid() { command droidx run-default -- droid "$@"; }');
+  });
+
+program
+  .command("run-default [commandArgs...]")
+  .description("Launch droid with the default profile (used by shell-init)")
+  .allowExcessArguments()
+  .action(runDefault);
 
 program
   .command("status")

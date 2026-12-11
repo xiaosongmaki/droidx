@@ -39,6 +39,33 @@ droidx run personal
 droidx run work -- droid exec "review this code"
 ```
 
+### Change the default account for plain `droid`
+
+Set up bash/zsh integration once:
+
+```bash
+eval "$(droidx shell-init)"
+```
+
+Add that line to `~/.zshrc` (zsh) or `~/.bashrc` (bash) for future terminals.
+Then select an account:
+
+```bash
+droidx use faye
+droid                 # uses faye
+droidx use ken
+droid                 # uses ken, even in a terminal already set up
+droidx use             # show the selected default
+droidx use --clear     # restore Droid's original authentication
+```
+
+Only the profile name is persisted. The shell function reads the current selection
+on every launch, and the API key goes only into the child Droid process. Existing
+sessions keep their account. `command droid` and apps launching the Droid binary
+directly bypass this shell integration. Clearing the default preserves any
+`FACTORY_API_KEY` you already exported yourself. Remove an existing `droid` alias
+before evaluating the integration, if you have one.
+
 ### Add a profile
 
 The API key is entered interactively and never echoed:
