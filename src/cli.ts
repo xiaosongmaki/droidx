@@ -62,7 +62,7 @@ type WindowInfo = {
   window: string;       // e.g. "5h", "weekly", "monthly"
   limit: number;
   remaining: number;
-  reset_at: string;     // ISO-8601
+  reset_at: string | null; // ISO-8601, or null when the window has not started yet
 };
 
 /** Parsed limits for one profile. */
@@ -309,11 +309,28 @@ function spawnDroid(apiKey: string | undefined, commandArgs: string[]): void {
     stdio: "inherit",
   });
 
+  const forwardSignal = (signal: NodeJS.Signals): void => {
+    if (!child.killed) {
+      child.kill(signal);
+    }
+  };
+  const onSigInt = (): void => forwardSignal("SIGINT");
+  const onSigTerm = (): void => forwardSignal("SIGTERM");
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+
+  const cleanupSignals = (): void => {
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+  };
+
   child.on("error", (error) => {
+    cleanupSignals();
     fail(`Could not start droid: ${error.message}`);
   });
 
   child.on("exit", (code, signal) => {
+    cleanupSignals();
     if (signal) {
       process.kill(process.pid, signal);
     } else {
@@ -389,8 +406,9 @@ function tryParseTokenRateLimits(body: unknown): WindowInfo[] | null {
     const info = standard[apiKey] as TokenWindowInfo | undefined;
     if (!info || typeof info.usedPercent !== "number") continue;
 
-    // Compute reset_at from windowEnd or secondsRemaining, falling back to now.
-    let resetAt: string;
+    // Compute reset_at from windowEnd or secondsRemaining; leave null when
+    // the window has not started yet so scoring does not drift with Date.now().
+    let resetAt: string | null;
     if (info.windowEnd) {
       resetAt = info.windowEnd;
     } else if (
@@ -399,9 +417,7 @@ function tryParseTokenRateLimits(body: unknown): WindowInfo[] | null {
     ) {
       resetAt = new Date(now + info.secondsRemaining * 1000).toISOString();
     } else {
-      // Window hasn't started yet or no data — treat as far future so it
-      // doesn't inflate urgency.
-      resetAt = new Date(now + windowSizeMs(windowName)).toISOString();
+      resetAt = null;
     }
 
     windows.push({
@@ -477,10 +493,15 @@ async function fetchLimits(
   }
 }
 
+function is5hWindow(windowName: string): boolean {
+  const lower = windowName.toLowerCase();
+  return lower === "5h" || lower === "5_hour" || lower === "5-hour";
+}
+
 /** Map a window name to its total size in milliseconds. */
 function windowSizeMs(windowName: string): number {
   const lower = windowName.toLowerCase();
-  if (lower === "5h" || lower === "5_hour" || lower === "5-hour")
+  if (is5hWindow(lower))
     return 5 * 60 * 60 * 1000;
   if (lower === "weekly" || lower === "7d")
     return 7 * 24 * 60 * 60 * 1000;
@@ -528,23 +549,21 @@ function scoreProfile(limits: ProfileLimits): number {
   // ── 5h usability gate ──────────────────────────────────────────────────
   // A near-zero 5h window means the profile is rate-limited *right now*,
   // regardless of how much weekly/monthly quota remains.
-  const w5h = limits.windows.find(
-    (w) => w.window.toLowerCase() === "5h" || w.window.toLowerCase() === "5_hour",
-  );
+  const w5h = limits.windows.find((w) => is5hWindow(w.window));
   if (w5h && w5h.limit > 0) {
     const remainingPct = (w5h.remaining / w5h.limit) * 100;
-    if (remainingPct < MIN_5H_REMAINING_PCT) return -1;
+    if (w5h.remaining <= 0 || remainingPct < MIN_5H_REMAINING_PCT) return -1;
   }
 
   // ── Weekly / Monthly waste risk ────────────────────────────────────────
   let weeklyRisk = 0;
   let monthlyRisk = 0;
-  let hasLongWindowQuota = false;
+  let hasUsableQuota = Boolean(w5h && w5h.limit > 0 && w5h.remaining > 0);
 
   for (const w of limits.windows) {
     if (w.limit <= 0) continue;
     const key = w.window.toLowerCase();
-    if (key === "5h" || key === "5_hour" || key === "5-hour") continue;
+    if (is5hWindow(key)) continue;
 
     const isWeekly = key === "weekly" || key === "7d";
     const isMonthly = key === "monthly" || key === "30d";
@@ -553,13 +572,18 @@ function scoreProfile(limits: ProfileLimits): number {
     }
 
     const usageRatio = w.remaining / w.limit;                  // 0–1
-    const resetMs = new Date(w.reset_at).getTime();
-    const totalWindowMs = windowSizeMs(w.window);
-    const timeLeftRatio = Math.max(
-      0,
-      Math.min(1, (resetMs - now) / totalWindowMs),
-    );                                                          // 0–1
-    const timeElapsedRatio = 1 - timeLeftRatio;
+    let timeElapsedRatio = 0;
+    if (w.reset_at) {
+      const resetMs = new Date(w.reset_at).getTime();
+      if (Number.isFinite(resetMs)) {
+        const totalWindowMs = windowSizeMs(w.window);
+        const timeLeftRatio = Math.max(
+          0,
+          Math.min(1, (resetMs - now) / totalWindowMs),
+        );                                                      // 0–1
+        timeElapsedRatio = 1 - timeLeftRatio;
+      }
+    }
     const timeUrgency =
       timeElapsedRatio *
       Math.exp((TIME_SENSITIVITY - 1) * timeElapsedRatio);
@@ -567,21 +591,21 @@ function scoreProfile(limits: ProfileLimits): number {
 
     if (isWeekly) {
       weeklyRisk = wasteRisk;
-      if (w.remaining > 0) hasLongWindowQuota = true;
+      if (w.remaining > 0) hasUsableQuota = true;
     }
     if (isMonthly) {
       monthlyRisk = wasteRisk;
-      if (w.remaining > 0) hasLongWindowQuota = true;
+      if (w.remaining > 0) hasUsableQuota = true;
     }
   }
 
   let urgency =
     WEEKLY_WASTE_WEIGHT * weeklyRisk + MONTHLY_WASTE_WEIGHT * monthlyRisk;
 
-  // Ensure a usable profile with remaining long-window quota always scores
-  // > 0 so that `auto` can still pick it at the very start of a fresh
-  // window (when wasteRisk ≈ 0 for everyone).
-  if (urgency === 0 && hasLongWindowQuota) {
+  // Ensure any usable profile (including freshly reset 100%-remaining or
+  // 5h-only accounts) gets a consistent positive floor so auto-selection
+  // falls through cleanly to deterministic tie-breakers.
+  if (hasUsableQuota && urgency < 0.001) {
     urgency = 0.001;
   }
 
@@ -699,8 +723,8 @@ async function autoRun(
     .sort((a, b) => {
       if (b.urgency !== a.urgency) return b.urgency - a.urgency;
       // Tie-break: prefer more 5h remaining (short window is most urgent).
-      const a5h = a.windows.find((w) => w.window === "5h")?.remaining ?? 0;
-      const b5h = b.windows.find((w) => w.window === "5h")?.remaining ?? 0;
+      const a5h = a.windows.find((w) => is5hWindow(w.window))?.remaining ?? 0;
+      const b5h = b.windows.find((w) => is5hWindow(w.window))?.remaining ?? 0;
       if (b5h !== a5h) return b5h - a5h;
       return a.name.localeCompare(b.name);
     });
