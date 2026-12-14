@@ -546,6 +546,12 @@ function scoreProfile(limits: ProfileLimits): number {
     const key = w.window.toLowerCase();
     if (key === "5h" || key === "5_hour" || key === "5-hour") continue;
 
+    const isWeekly = key === "weekly" || key === "7d";
+    const isMonthly = key === "monthly" || key === "30d";
+    if ((isWeekly || isMonthly) && w.remaining <= 0) {
+      return -1;
+    }
+
     const usageRatio = w.remaining / w.limit;                  // 0–1
     const resetMs = new Date(w.reset_at).getTime();
     const totalWindowMs = windowSizeMs(w.window);
@@ -559,11 +565,11 @@ function scoreProfile(limits: ProfileLimits): number {
       Math.exp((TIME_SENSITIVITY - 1) * timeElapsedRatio);
     const wasteRisk = usageRatio * timeUrgency;
 
-    if (key === "weekly" || key === "7d") {
+    if (isWeekly) {
       weeklyRisk = wasteRisk;
       if (w.remaining > 0) hasLongWindowQuota = true;
     }
-    if (key === "monthly" || key === "30d") {
+    if (isMonthly) {
       monthlyRisk = wasteRisk;
       if (w.remaining > 0) hasLongWindowQuota = true;
     }
@@ -705,17 +711,20 @@ async function autoRun(
 
   const best = scored[0];
 
-  // Show a one-liner summary.
+  // Show a one-liner summary. Write to stderr when launching droid so
+  // structured stdout protocols (e.g. ACP JSON-RPC, piped exec output) stay clean.
   const parts = best.windows.map(
     (w) => `${w.window}: ${w.remaining}/${w.limit}`,
   );
-  console.log(`Using "${best.name}" — ${parts.join(", ")}`);
+  const summary = `Using "${best.name}" — ${parts.join(", ")}`;
 
   if (options.dryRun) {
+    console.log(summary);
     console.log("(dry run — not launching droid)");
     return;
   }
 
+  console.error(summary);
   spawnDroid(best.apiKey, commandArgs);
 }
 
