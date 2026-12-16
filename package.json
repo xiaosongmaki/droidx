@@ -1,6 +1,6 @@
 {
   "name": "droidx",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Run Factory Droid with the best available API-key profile. Auto-selects by remaining quota.",
   "type": "module",
   "license": "MIT",
