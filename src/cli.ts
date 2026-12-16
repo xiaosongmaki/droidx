@@ -533,6 +533,11 @@ function windowSizeMs(windowName: string): number {
  *   the curve increasingly steeper near reset and add the most relative weight
  *   to expiring quota.
  *
+ *   When a weekly/monthly window has not started yet (`reset_at === null` and
+ *   100% remaining), we treat `elapsedRatio = 1` so auto-selection kicks off
+ *   its reset clock instead of letting it sit idle indefinitely; once used,
+ *   `reset_at` is populated and it naturally yields back to expiring windows.
+ *
  *   urgency = W_weekly × weeklyWasteRisk + W_monthly × monthlyWasteRisk
  *
  * Higher urgency → more valuable quota about to be wasted → use first.
@@ -573,7 +578,13 @@ function scoreProfile(limits: ProfileLimits): number {
 
     const usageRatio = w.remaining / w.limit;                  // 0–1
     let timeElapsedRatio = 0;
-    if (w.reset_at) {
+    if (w.reset_at === null) {
+      // Unstarted 100% window: prioritize kicking off its reset timer so
+      // idle accounts start rolling instead of waiting behind active ones.
+      if (w.remaining >= w.limit) {
+        timeElapsedRatio = 1;
+      }
+    } else if (w.reset_at) {
       const resetMs = new Date(w.reset_at).getTime();
       if (Number.isFinite(resetMs)) {
         const totalWindowMs = windowSizeMs(w.window);

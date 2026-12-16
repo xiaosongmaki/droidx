@@ -165,6 +165,57 @@ test('100% unused profiles tie-break deterministically regardless of fetch laten
   }
 });
 
+test('prioritizes 100% unstarted profile over active profile to start its reset clock, then yields back once started', async () => {
+  const activeKen = makeLimits({
+    fiveHourUsed: 1,
+    weeklyUsed: 59,
+    monthlyUsed: 1,
+    weeklySecLeft: 4 * 86_400 + 20 * 3_600,
+    monthlySecLeft: 28 * 86_400 + 20 * 3_600,
+  });
+  const unstartedFaye = {
+    usesTokenRateLimitsBilling: true,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 0, windowEnd: null, secondsRemaining: null },
+        weekly: { usedPercent: 0, windowEnd: null, secondsRemaining: null },
+        monthly: { usedPercent: 0, windowEnd: null, secondsRemaining: null },
+      },
+    },
+  };
+
+  // Before faye is used (reset_at === null), auto-select picks faye to kick off its cycle.
+  await withTestEnv(
+    { 'test-key-faye': unstartedFaye, 'test-key-ken': activeKen },
+    async (run) => {
+      const dry = run(['--dry-run']);
+      assert.equal(dry.status, 0, dry.stderr);
+      assert.match(dry.stdout, /Using "faye"/);
+
+      const status = run(['status']);
+      assert.equal(status.status, 0, status.stderr);
+      assert.match(status.stdout, /★ Recommended: faye/);
+    },
+  );
+
+  // Once faye's window has started (99% remaining, ~7d left), auto-select yields back to ken.
+  const justStartedFaye = makeLimits({
+    fiveHourUsed: 1,
+    weeklyUsed: 1,
+    monthlyUsed: 1,
+    weeklySecLeft: 7 * 86_400 - 60,
+    monthlySecLeft: 30 * 86_400 - 60,
+  });
+  await withTestEnv(
+    { 'test-key-faye': justStartedFaye, 'test-key-ken': activeKen },
+    async (run) => {
+      const dry = run(['--dry-run']);
+      assert.equal(dry.status, 0, dry.stderr);
+      assert.match(dry.stdout, /Using "ken"/);
+    },
+  );
+});
+
 test('gates exhausted 5h quota even when min-5h is 0, handles invalid reset_at and 5-hour-only profiles', async () => {
   const limits = {
     'test-key-faye': [
